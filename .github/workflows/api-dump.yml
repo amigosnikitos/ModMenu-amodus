@@ -28,6 +28,4 @@ jobs:
           $d = (Get-ChildItem "$env:USERPROFILE\.nuget\packages\amongus.gamelibs.steam" -Recurse -Filter UnityEngine.IMGUIModule.dll | Select-Object -First 1).DirectoryName
           Write-Host "#### DIR $d"
           dotnet run --no-build --project tools/ApiDump -c Release -- $d `
-            x:PlayerCustomizationMenu x:InventoryTab `
-            n:Console n:UseButton n:Customize `
-            t:OptionsConsole t:MainMenuManager t:Resources t:Object t:PlayerControl
+            t:GameObject t:Component t:Camera t:Transform t:Behaviour t:ControllerManager
