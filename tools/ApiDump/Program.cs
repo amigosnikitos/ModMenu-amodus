@@ -16,6 +16,7 @@ internal static class Program
         var types = new HashSet<string>(StringComparer.Ordinal);
         var greps = new List<string>();
         var nameGreps = new List<string>();
+        var xrefs = new List<string>();
 
         foreach (var a in args.Skip(1))
         {
@@ -25,13 +26,15 @@ internal static class Program
                 greps.Add(a.Substring(2));
             else if (a.StartsWith("n:"))
                 nameGreps.Add(a.Substring(2));
+            else if (a.StartsWith("x:"))
+                xrefs.Add(a.Substring(2));
         }
 
         foreach (var file in Directory.GetFiles(dir, "*.dll").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                Scan(file, types, greps, nameGreps);
+                Scan(file, types, greps, nameGreps, xrefs);
             }
             catch (Exception e)
             {
@@ -42,7 +45,7 @@ internal static class Program
         return 0;
     }
 
-    private static void Scan(string file, HashSet<string> types, List<string> greps, List<string> nameGreps)
+    private static void Scan(string file, HashSet<string> types, List<string> greps, List<string> nameGreps, List<string> xrefs)
     {
         using var stream = File.OpenRead(file);
         using var pe = new PEReader(stream);
@@ -63,6 +66,9 @@ internal static class Program
 
             if (isGameCode && greps.Count > 0)
                 Grep(reader, td, full, greps);
+
+            if (isGameCode && xrefs.Count > 0)
+                XRef(reader, td, full, xrefs, provider);
 
             if (isGameCode)
             {
@@ -137,6 +143,56 @@ internal static class Program
                 catch
                 {
                     Console.WriteLine("  M " + kind + name + "(?)");
+                }
+            }
+        }
+    }
+
+    private static void XRef(MetadataReader reader, TypeDefinition td, string full, List<string> xrefs, NameProvider provider)
+    {
+        foreach (var fh in td.GetFields())
+        {
+            var fd = reader.GetFieldDefinition(fh);
+            string type;
+            try
+            {
+                type = fd.DecodeSignature(provider, null);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var x in xrefs)
+            {
+                if (type.IndexOf(x, StringComparison.Ordinal) >= 0)
+                {
+                    Console.WriteLine("XREF[" + x + "] " + full + "." + reader.GetString(fd.Name) + " : " + type);
+                    break;
+                }
+            }
+        }
+
+        foreach (var mh in td.GetMethods())
+        {
+            var md = reader.GetMethodDefinition(mh);
+            string text;
+            try
+            {
+                var sig = md.DecodeSignature(provider, null);
+                text = sig.ReturnType + " (" + string.Join(", ", sig.ParameterTypes) + ")";
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var x in xrefs)
+            {
+                if (text.IndexOf(x, StringComparison.Ordinal) >= 0)
+                {
+                    Console.WriteLine("XREF[" + x + "] " + full + "::" + reader.GetString(md.Name) + " " + text);
+                    break;
                 }
             }
         }
