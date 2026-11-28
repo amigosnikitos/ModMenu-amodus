@@ -28,4 +28,7 @@ jobs:
           $d = (Get-ChildItem "$env:USERPROFILE\.nuget\packages\amongus.gamelibs.steam" -Recurse -Filter UnityEngine.IMGUIModule.dll | Select-Object -First 1).DirectoryName
           Write-Host "#### DIR $d"
           dotnet run --no-build --project tools/ApiDump -c Release -- $d `
-            t:GUIStyleState t:RectOffset t:EventType t:TextAnchor t:FontStyle t:TextClipping t:Texture t:GUIUtility
+            n:Customiz n:Laptop n:PlayerTab n:InventoryTab n:HatsTab n:SkinsTab n:VisorsTab n:ColorsTab n:NameplatesTab n:PetsTab n:Wardrobe n:CustomizeStation `
+            g:Customiz g:Customize g:Wardrobe `
+            t:CustomPlayerMenu t:PlayerCustomizationMenu t:PlayerCustomizationConsole t:CustomizeConsole `
+            t:HatManager t:PlayerTab t:LobbyBehaviour

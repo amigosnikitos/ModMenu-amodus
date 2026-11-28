@@ -7,6 +7,7 @@ using System.Reflection.PortableExecutable;
 // Usage: ApiDump <folder with dlls> t:TypeName ... g:substring ...
 //   t:Name  - print every member of the type with that simple name (nested types too)
 //   g:text  - list every member of Assembly-CSharp whose name contains the text
+//   n:text  - list every type of Assembly-CSharp whose name contains the text
 internal static class Program
 {
     private static int Main(string[] args)
@@ -14,6 +15,7 @@ internal static class Program
         string dir = args[0];
         var types = new HashSet<string>(StringComparer.Ordinal);
         var greps = new List<string>();
+        var nameGreps = new List<string>();
 
         foreach (var a in args.Skip(1))
         {
@@ -21,13 +23,15 @@ internal static class Program
                 types.Add(a.Substring(2));
             else if (a.StartsWith("g:"))
                 greps.Add(a.Substring(2));
+            else if (a.StartsWith("n:"))
+                nameGreps.Add(a.Substring(2));
         }
 
         foreach (var file in Directory.GetFiles(dir, "*.dll").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                Scan(file, types, greps);
+                Scan(file, types, greps, nameGreps);
             }
             catch (Exception e)
             {
@@ -38,7 +42,7 @@ internal static class Program
         return 0;
     }
 
-    private static void Scan(string file, HashSet<string> types, List<string> greps)
+    private static void Scan(string file, HashSet<string> types, List<string> greps, List<string> nameGreps)
     {
         using var stream = File.OpenRead(file);
         using var pe = new PEReader(stream);
@@ -59,6 +63,18 @@ internal static class Program
 
             if (isGameCode && greps.Count > 0)
                 Grep(reader, td, full, greps);
+
+            if (isGameCode)
+            {
+                foreach (var ng in nameGreps)
+                {
+                    if (full.IndexOf(ng, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        Console.WriteLine("TYPE[" + ng + "] " + full + " : " + (td.BaseType.IsNil ? "-" : HandleName(reader, td.BaseType)));
+                        break;
+                    }
+                }
+            }
 
             if (!types.Contains(simple) && !types.Contains(top))
                 continue;
