@@ -25,6 +25,12 @@ internal abstract class Feature
     /// <summary>True if the feature is already switched on when the game starts. The player can change it in the config file.</summary>
     public virtual bool EnabledByDefault => false;
 
+    /// <summary>
+    /// True for a row that is a button, not a switch: it has no on/off state and does something every time it is used
+    /// (see <see cref="OnPressed"/>). It still has a hotkey, but no entry in the Startup section of the config.
+    /// </summary>
+    public virtual bool IsButton => false;
+
     /// <summary>The hotkey, stored in the config file. The menu changes it when the player picks a new key.</summary>
     public ConfigEntry<KeyCode> Hotkey { get; private set; }
 
@@ -34,9 +40,35 @@ internal abstract class Feature
     {
         Hotkey = config.Bind("Hotkeys", Id, DefaultKey, $"Hotkey for \"{Title}\". Set to None to have no hotkey.");
 
+        // A button has nothing to switch on at the start.
+        if (IsButton)
+            return;
+
         // The game is not running yet at this point, so the starting state is set directly (OnEnabled is not called).
         var startEnabled = config.Bind("Startup", Id, EnabledByDefault, $"Switch \"{Title}\" on when the game starts.");
         Enabled = startEnabled.Value;
+    }
+
+    /// <summary>
+    /// What a hotkey press or a click on the row does: a switch flips, a button is pressed.
+    /// Everything that reacts to the player (hotkeys, the menu) calls this and not <see cref="Toggle"/>.
+    /// </summary>
+    public void Use()
+    {
+        if (!IsButton)
+        {
+            Toggle();
+            return;
+        }
+
+        try
+        {
+            OnPressed();
+        }
+        catch (Exception e)
+        {
+            ErrorOnce.Log(Id, e);
+        }
     }
 
     public void Toggle() => SetEnabled(!Enabled);
@@ -73,6 +105,11 @@ internal abstract class Feature
 
     /// <summary>Called on every physics step, also while the feature is off.</summary>
     public virtual void OnFixedUpdate()
+    {
+    }
+
+    /// <summary>The button was pressed (hotkey or click on the row). Only used by features with <see cref="IsButton"/>.</summary>
+    protected virtual void OnPressed()
     {
     }
 

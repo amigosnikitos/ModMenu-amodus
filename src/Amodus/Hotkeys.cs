@@ -42,7 +42,7 @@ internal static class Hotkeys
             if (GameState.IsTypingInChat())
                 continue;
 
-            feature.Toggle();
+            feature.Use();
         }
     }
 }

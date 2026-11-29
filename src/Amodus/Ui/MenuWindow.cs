@@ -311,7 +311,7 @@ internal static class MenuWindow
             }
             else
             {
-                feature.Toggle();
+                feature.Use();
             }
 
             return;
@@ -434,11 +434,16 @@ internal static class MenuWindow
     private static void DrawFeatureRow(Rect row, Feature feature)
     {
         Painter.Fill(row, Hit(row, _mx, _my) ? RowHover : Row);
-        DrawSwitch(SwitchRect(row), feature.Enabled);
+
+        if (feature.IsButton)
+            DrawPlay(SwitchRect(row));
+        else
+            DrawSwitch(SwitchRect(row), feature.Enabled);
 
         float textX = row.x + 62f;
         float textWidth = row.width - 62f - ChipWidth - 24f;
-        Painter.Text(new Rect(textX, row.y + 5f, textWidth, 22f), feature.Title, feature.Enabled ? TextBright : TextMid, BodyFont, Painter.Align.Left);
+        bool bright = feature.IsButton || feature.Enabled;
+        Painter.Text(new Rect(textX, row.y + 5f, textWidth, 22f), feature.Title, bright ? TextBright : TextMid, BodyFont, Painter.Align.Left);
         Painter.Text(new Rect(textX, row.y + 27f, textWidth, 18f), feature.Description, TextDim, SmallFont, Painter.Align.Left);
 
         bool listening = _rebindFeature == feature;
@@ -476,6 +481,13 @@ internal static class MenuWindow
         Painter.Fill(new Rect(x, track.y + 3f, knob, knob), on ? White : KnobOff);
     }
 
+    /// <summary>The mark of a button row (a switch row has a switch here): a small accent square with an arrow.</summary>
+    private static void DrawPlay(Rect track)
+    {
+        Painter.Fill(track, Accent);
+        Painter.Text(track, ">", White, ChipFont, Painter.Align.Center);
+    }
+
     private static void DrawChip(Rect r, string text, bool active)
     {
         Painter.Fill(r, active ? Accent : (Hit(r, _mx, _my) ? ChipHover : Chip));
@@ -504,7 +516,7 @@ internal static class MenuWindow
         }
         else
         {
-            text = "Click a row: on / off     Right-click a row or click its key: change the key";
+            text = "Click a row: on / off or run     Right-click a row or click its key: new key";
         }
 
         Painter.Text(new Rect(w.x + 14f, w.y + _height - FooterHeight, WindowWidth - 28f, FooterHeight), text, color, SmallFont, Painter.Align.Left);
