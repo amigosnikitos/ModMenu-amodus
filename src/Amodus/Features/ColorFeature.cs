@@ -6,10 +6,10 @@ namespace Amodus.Features;
 
 /// <summary>
 /// Choose your colour from the menu: one swatch for every colour of the game.
-/// In a lobby the choice goes the way it goes in the game's own customization window: the player asks the host for the colour
-/// (<c>CmdCheckColor</c>), and the host gives it, or a free one, and tells everybody. The colour is also saved as the colour for
-/// the next games, as the game does it. Outside a game only the saving happens. Colours that other players wear are drawn faded,
-/// because the host would give you another one. Whether the host accepts a change during a round is up to the host.
+/// In a game the player asks the host for the colour (<c>CmdCheckColor</c>); the host gives it, or a free one, and tells everybody.
+/// The colour is also saved as the player's own choice, so the next lobby starts with it. Outside a game only the saving happens.
+/// Colours that other players wear are drawn faded, because the host would give you another one.
+/// Whether the host accepts a change during a round is up to the host.
 /// </summary>
 internal sealed class ColorFeature : PaletteFeature
 {

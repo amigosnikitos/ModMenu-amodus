@@ -14,7 +14,7 @@ Press **Delete** in game to show or hide the menu: a dark, flat window with tabs
 |----------|-----|--------------|-------------|
 | **Noclip** | Game | Walk through walls | `F1` |
 | **See ghosts** | Game | While you are alive, you see dead players (ghosts) | `F4` |
-| **Color** | Look | A palette with all the colors of the game: click one to get that color. In a lobby it asks the host, the same way the game's own window does; outside a game the color is saved for the next lobby. Colors that other players wear are faded. The key picks the next free color | no key |
+| **Color** | Look | A palette with all the colors of the game: click one to get that color. In a lobby it asks the host for the color (the host gives it, or the next free one); outside a game the color is saved for the next lobby. Colors that other players wear are faded. The key picks the next free color | no key |
 | **Customize** | Look | A button, not a switch: opens the game's own Customize window (color, hat, skin, visor, pet, nameplate) at any time, also during a round. Press again to close it | `F5` |
 | **Chat** | Chat | Keeps the chat button on screen during the round, not only in meetings | `F2` |
 | **Ghost chat** | Chat | While you are alive, you read what ghosts write and can answer them. The chat button stays on screen too, so this works without **Chat** | `F3` |
@@ -117,7 +117,7 @@ Set the newest version of the `AmongUs.GameLibs.Steam` package in `src/Amodus/Am
 - The game itself hides the messages of ghosts from living players; **Ghost chat** switches that off.
 - Players without the mod may see your chat messages only later, in the lobby or in a meeting.
 - **Customize** uses the laptop from the lobby, so the window is the same one as in the lobby. What the game does with changes made during a round (do the others see them, does the host accept the color) is up to the game; this is not tested in a live game yet.
-- **Color** sends the same request as the game's own window. In a lobby the host gives you the color (or the next free one); during a round the host may refuse it. The line under the palette title says what happened ("You are Cyan now", "The host did not change it"). This is not tested in a live game yet.
+- **Color** asks the host for the color (the game's `CmdCheckColor`). In a lobby the host gives you the color (or the next free one); during a round the host may refuse it. The line under the palette title says what happened ("You are Cyan now", "The host did not change it"). This is not tested in a live game yet.
 - The lobby code is copied once, at the moment you leave. The last code is written under the name of the function in the menu.
 - The safest hotkeys are the F-keys. A letter key could also fire while you type in the chat, because the check for an open chat box is best-effort.
 - The game also reads the mouse, so clicking the menu may make the character walk towards the cursor. Hotkeys avoid that.
