@@ -33,6 +33,13 @@ internal static class MenuWindow
     private const float ChipHeight = 24f;
     private const int MinRows = 5;
 
+    // A palette row (see PaletteFeature) is a normal row with a grid of colour swatches under it.
+    private const int SwatchColumns = 6;
+    private const float SwatchHeight = 34f;
+    private const float SwatchGap = 8f;
+    private const float SwatchSide = 14f;       // free space left and right of the grid
+    private const float SwatchBottom = 12f;     // free space under the grid
+
     private const float TitleFont = 17f;
     private const float BodyFont = 15f;
     private const float SmallFont = 12.5f;
@@ -132,7 +139,7 @@ internal static class MenuWindow
         _tabs = names.ToArray();
         _tabFeatures = new Feature[_tabs.Length][];
 
-        int rows = MinRows;
+        float tallest = MinRows * RowHeight + (MinRows - 1) * RowGap;
         for (int i = 0; i < _tabs.Length; i++)
         {
             var list = new List<Feature>();
@@ -144,13 +151,18 @@ internal static class MenuWindow
 
             _tabFeatures[i] = list.ToArray();
 
+            // The height of the tab: its rows (a palette row is taller) and the rows of the Settings tab that are built in.
             int count = list.Count + (_tabs[i] == SettingsTab ? SettingsRows : 0);
-            if (count > rows)
-                rows = count;
+            float height = 0f;
+            for (int k = 0; k < count; k++)
+                height += (k < list.Count ? HeightOf(list[k]) : RowHeight) + (k > 0 ? RowGap : 0f);
+
+            if (height > tallest)
+                tallest = height;
         }
 
         // The window is as high as its fullest tab (but never lower than MinRows rows).
-        _height = TitleHeight + 1f + Pad + rows * RowHeight + (rows - 1) * RowGap + Pad + FooterHeight;
+        _height = TitleHeight + 1f + Pad + tallest + Pad + FooterHeight;
     }
 
     /// <summary>Puts the window in the middle of the screen the first time, and keeps it on the screen after that.</summary>
@@ -183,9 +195,58 @@ internal static class MenuWindow
         return new Rect(w.x, BodyTop(w) + index * (TabHeight + TabGap), SidebarWidth, TabHeight);
     }
 
-    private static Rect RowRect(Rect w, int index)
+    /// <summary>The height of the row of a feature: a normal row, or a row with a grid of swatches under it.</summary>
+    private static float HeightOf(Feature feature)
     {
-        return new Rect(w.x + SidebarWidth + Pad, BodyTop(w) + index * (RowHeight + RowGap), WindowWidth - SidebarWidth - 2f * Pad, RowHeight);
+        var palette = feature as PaletteFeature;
+        if (palette == null)
+            return RowHeight;
+
+        int rows = (palette.Count + SwatchColumns - 1) / SwatchColumns;
+        return rows <= 0 ? RowHeight : RowHeight + rows * SwatchHeight + (rows - 1) * SwatchGap + SwatchBottom;
+    }
+
+    /// <summary>
+    /// Row number <paramref name="index"/> of a tab. The rows of the features come first, then the built-in rows of the Settings tab
+    /// (they are as high as a normal row).
+    /// </summary>
+    private static Rect RowRect(Rect w, int tab, int index)
+    {
+        var features = _tabFeatures[tab];
+
+        float y = 0f;
+        for (int i = 0; i < index; i++)
+            y += (i < features.Length ? HeightOf(features[i]) : RowHeight) + RowGap;
+
+        float height = index < features.Length ? HeightOf(features[index]) : RowHeight;
+        return new Rect(w.x + SidebarWidth + Pad, BodyTop(w) + y, WindowWidth - SidebarWidth - 2f * Pad, height);
+    }
+
+    /// <summary>The swatch with this number, inside the palette row <paramref name="row"/> (the grid starts under the title line).</summary>
+    private static Rect SwatchRect(Rect row, int index)
+    {
+        float width = (row.width - 2f * SwatchSide - (SwatchColumns - 1) * SwatchGap) / SwatchColumns;
+        int column = index % SwatchColumns;
+        int line = index / SwatchColumns;
+
+        return new Rect(
+            row.x + SwatchSide + column * (width + SwatchGap),
+            row.y + RowHeight + line * (SwatchHeight + SwatchGap),
+            width,
+            SwatchHeight);
+    }
+
+    /// <summary>The number of the swatch under the point, or -1.</summary>
+    private static int SwatchAt(Rect row, PaletteFeature palette, float x, float y)
+    {
+        int count = palette.Count;
+        for (int i = 0; i < count; i++)
+        {
+            if (Hit(SwatchRect(row, i), x, y))
+                return i;
+        }
+
+        return -1;
     }
 
     private static Rect ChipRect(Rect row)
@@ -229,6 +290,14 @@ internal static class MenuWindow
 
         if (IsRebinding)
             PollKeyForBinding();
+
+        // A palette reads the game (which colour is chosen, which are taken) while its tab is open.
+        var shown = _tabFeatures[_tab];
+        for (int i = 0; i < shown.Length; i++)
+        {
+            if (shown[i] is PaletteFeature palette)
+                palette.Refresh();
+        }
 
         if (_dragging)
         {
@@ -290,12 +359,26 @@ internal static class MenuWindow
 
         for (int i = 0; i < features.Length; i++)
         {
-            var row = RowRect(window, i);
+            var row = RowRect(window, _tab, i);
             if (!Hit(row, _mx, _my))
                 continue;
 
             var feature = features[i];
+
+            // A click on a colour of a palette chooses it.
+            var palette = feature as PaletteFeature;
+            if (palette != null && left && !IsRebinding)
+            {
+                int swatch = SwatchAt(row, palette, _mx, _my);
+                if (swatch >= 0)
+                {
+                    palette.Pick(swatch);
+                    return;
+                }
+            }
+
             bool onKey = Hit(ChipRect(row), _mx, _my);
+            bool inTitleLine = _my < row.y + RowHeight;
 
             if (right || (left && onKey))
             {
@@ -309,11 +392,12 @@ internal static class MenuWindow
             {
                 CancelBinding();
             }
-            else
+            else if (inTitleLine || palette == null)
             {
                 feature.Use();
             }
 
+            // (A click between the swatches of a palette does nothing.)
             return;
         }
 
@@ -321,7 +405,7 @@ internal static class MenuWindow
             return;
 
         // The built-in rows of the Settings tab come after the features of that tab.
-        var sizeRow = RowRect(window, features.Length);
+        var sizeRow = RowRect(window, _tab, features.Length);
         if (left && Hit(sizeRow, _mx, _my))
         {
             if (Hit(MinusRect(sizeRow), _mx, _my))
@@ -332,7 +416,7 @@ internal static class MenuWindow
             return;
         }
 
-        var keyRow = RowRect(window, features.Length + 1);
+        var keyRow = RowRect(window, _tab, features.Length + 1);
         if ((left || right) && Hit(keyRow, _mx, _my))
         {
             if (_rebindMenuKey)
@@ -422,17 +506,23 @@ internal static class MenuWindow
         var features = _tabFeatures[_tab];
 
         for (int i = 0; i < features.Length; i++)
-            DrawFeatureRow(RowRect(w, i), features[i]);
+            DrawFeatureRow(RowRect(w, _tab, i), features[i]);
 
         if (_tabs[_tab] == SettingsTab)
         {
-            DrawSizeRow(RowRect(w, features.Length));
-            DrawMenuKeyRow(RowRect(w, features.Length + 1));
+            DrawSizeRow(RowRect(w, _tab, features.Length));
+            DrawMenuKeyRow(RowRect(w, _tab, features.Length + 1));
         }
     }
 
     private static void DrawFeatureRow(Rect row, Feature feature)
     {
+        if (feature is PaletteFeature palette)
+        {
+            DrawPaletteRow(row, palette);
+            return;
+        }
+
         Painter.Fill(row, Hit(row, _mx, _my) ? RowHover : Row);
 
         if (feature.IsButton)
@@ -448,6 +538,66 @@ internal static class MenuWindow
 
         bool listening = _rebindFeature == feature;
         DrawChip(ChipRect(row), listening ? "..." : PrettyKey(feature.Hotkey.Value), listening);
+    }
+
+    /// <summary>A palette row: the usual title line (with the chosen colour as its mark), and the grid of swatches under it.</summary>
+    private static void DrawPaletteRow(Rect row, PaletteFeature palette)
+    {
+        var titleLine = new Rect(row.x, row.y, row.width, RowHeight);
+        Painter.Fill(row, Row);
+        if (Hit(titleLine, _mx, _my))
+            Painter.Fill(titleLine, RowHover);
+
+        int count = palette.Count;
+        int selected = palette.Selected;
+        int hover = SwatchAt(row, palette, _mx, _my);
+
+        // The mark at the left (a switch in other rows) shows the colour that is chosen now.
+        Painter.Fill(SwitchRect(row), selected >= 0 && selected < count ? palette.ColorOf(selected) : Accent);
+
+        float textX = row.x + 62f;
+        float textWidth = row.width - 62f - ChipWidth - 24f;
+        Painter.Text(new Rect(textX, row.y + 5f, textWidth, 22f), palette.Title, TextBright, BodyFont, Painter.Align.Left);
+        Painter.Text(new Rect(textX, row.y + 27f, textWidth, 18f), hover >= 0 ? palette.HintFor(hover) : palette.Description, TextDim, SmallFont, Painter.Align.Left);
+
+        bool listening = _rebindFeature == palette;
+        DrawChip(ChipRect(row), listening ? "..." : PrettyKey(palette.Hotkey.Value), listening);
+
+        for (int i = 0; i < count; i++)
+            DrawSwatch(SwatchRect(row, i), palette, i, i == selected, i == hover);
+    }
+
+    private static void DrawSwatch(Rect r, PaletteFeature palette, int index, bool selected, bool hover)
+    {
+        bool free = palette.IsAvailable(index);
+        var color = palette.ColorOf(index);
+
+        // A ring around the swatch: the accent colour for the chosen one, a light one under the mouse.
+        if (selected)
+            Painter.Fill(Inflate(r, 2f), Accent);
+        else if (hover && free)
+            Painter.Fill(Inflate(r, 2f), TextMid);
+
+        if (free)
+        {
+            Painter.Fill(r, color);
+            return;
+        }
+
+        // Somebody else wears this colour: it is faded into the background and crossed.
+        Painter.Fill(r, Fade(color));
+        Painter.Text(r, "x", TextDim, BodyFont, Painter.Align.Center);
+    }
+
+    private static Rect Inflate(Rect r, float by)
+    {
+        return new Rect(r.x - by, r.y - by, r.width + 2f * by, r.height + 2f * by);
+    }
+
+    /// <summary>The colour, mostly blended into the colour of a row.</summary>
+    private static Color Fade(Color c)
+    {
+        return new Color(c.r * 0.25f + Row.r * 0.75f, c.g * 0.25f + Row.g * 0.75f, c.b * 0.25f + Row.b * 0.75f, 1f);
     }
 
     private static void DrawSizeRow(Rect row)

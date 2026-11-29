@@ -21,6 +21,8 @@ internal sealed class CustomizeFeature : Feature
 
     public override string Title => "Customize";
 
+    public override string Category => "Look";
+
     public override string Description => Time.unscaledTime < _statusUntil ? _status : IdleText;
 
     public override KeyCode DefaultKey => KeyCode.F5;
