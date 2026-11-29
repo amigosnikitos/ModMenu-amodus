@@ -1,4 +1,5 @@
 using System;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace Amodus.Features;
@@ -102,8 +103,10 @@ internal sealed class CustomizeFeature : Feature
         OptionsConsole best = null;
         int bestScore = -1;
 
-        foreach (var console in Resources.FindObjectsOfTypeAll<OptionsConsole>())
+        foreach (var item in Resources.FindObjectsOfTypeAll(Il2CppType.Of<OptionsConsole>()))
         {
+            var console = item != null ? item.TryCast<OptionsConsole>() : null;
+
             // HostOnly is the laptop of the game settings, not the one of the outfits.
             if (console == null || console.HostOnly || console.MenuPrefab == null)
                 continue;
