@@ -40,6 +40,10 @@ internal static class MenuWindow
     private const float SwatchSide = 14f;       // free space left and right of the grid
     private const float SwatchBottom = 12f;     // free space under the grid
 
+    // A stepper row ([-] value [+]): a held button repeats after RepeatDelay, then every RepeatInterval seconds.
+    private const float RepeatDelay = 0.45f;
+    private const float RepeatInterval = 0.1f;
+
     private const float TitleFont = 17f;
     private const float BodyFont = 15f;
     private const float SmallFont = 12.5f;
@@ -88,6 +92,12 @@ internal static class MenuWindow
     private static float _statusUntil;
     private static KeyCode[] _bindableKeys;
 
+    // The - or + button of a stepper row that is held down.
+    private static StepperFeature _holdStepper;
+    private static int _holdIndex;
+    private static int _holdDirection;
+    private static float _holdNext;
+
     public static void Toggle()
     {
         Visible = !Visible;
@@ -96,6 +106,7 @@ internal static class MenuWindow
         {
             CancelBinding();
             _dragging = false;
+            _holdStepper = null;
         }
     }
 
@@ -160,6 +171,11 @@ internal static class MenuWindow
             if (height > tallest)
                 tallest = height;
         }
+
+        // The tab buttons have to fit in the sidebar too.
+        float sidebar = _tabs.Length * (TabHeight + TabGap) - TabGap;
+        if (sidebar > tallest)
+            tallest = sidebar;
 
         // The window is as high as its fullest tab (but never lower than MinRows rows).
         _height = TitleHeight + 1f + Pad + tallest + Pad + FooterHeight;
@@ -313,6 +329,9 @@ internal static class MenuWindow
             }
         }
 
+        if (_holdStepper != null)
+            RepeatStepper();
+
         bool left = Input.GetMouseButtonDown(0);
         bool right = Input.GetMouseButtonDown(1);
         if (!left && !right)
@@ -344,6 +363,7 @@ internal static class MenuWindow
                 if (Hit(TabRect(window, i), _mx, _my))
                 {
                     _tab = i;
+                    _holdStepper = null;
                     CancelBinding();
                     return;
                 }
@@ -364,6 +384,17 @@ internal static class MenuWindow
                 continue;
 
             var feature = features[i];
+
+            // A stepper row has no hotkey and no switch: only its - and + buttons react.
+            if (feature is StepperFeature stepper)
+            {
+                if (IsRebinding)
+                    CancelBinding();
+                else if (left)
+                    ClickStepper(row, i, stepper);
+
+                return;
+            }
 
             // A click on a colour of a palette chooses it.
             var palette = feature as PaletteFeature;
@@ -424,6 +455,51 @@ internal static class MenuWindow
             else
                 StartMenuKeyBinding();
         }
+    }
+
+    /// <summary>A click on - or + of a stepper row: one step now, and more while the button stays down.</summary>
+    private static void ClickStepper(Rect row, int index, StepperFeature stepper)
+    {
+        int direction = 0;
+        if (Hit(MinusRect(row), _mx, _my))
+            direction = -1;
+        else if (Hit(PlusRect(row), _mx, _my))
+            direction = 1;
+
+        if (direction == 0)
+            return;
+
+        stepper.Step(direction);
+
+        _holdStepper = stepper;
+        _holdIndex = index;
+        _holdDirection = direction;
+        _holdNext = Time.unscaledTime + RepeatDelay;
+    }
+
+    /// <summary>While the mouse button is held on - or +, the step repeats. Letting go or moving off the button stops it.</summary>
+    private static void RepeatStepper()
+    {
+        if (!Input.GetMouseButton(0))
+        {
+            _holdStepper = null;
+            return;
+        }
+
+        var row = RowRect(WindowRect(), _tab, _holdIndex);
+        var button = _holdDirection < 0 ? MinusRect(row) : PlusRect(row);
+        if (!Hit(button, _mx, _my))
+        {
+            _holdStepper = null;
+            return;
+        }
+
+        float now = Time.unscaledTime;
+        if (now < _holdNext)
+            return;
+
+        _holdStepper.Step(_holdDirection);
+        _holdNext = now + RepeatInterval;
     }
 
     private static void ChangeScale(float delta)
@@ -523,6 +599,12 @@ internal static class MenuWindow
             return;
         }
 
+        if (feature is StepperFeature stepper)
+        {
+            DrawStepperRow(row, stepper);
+            return;
+        }
+
         Painter.Fill(row, Hit(row, _mx, _my) ? RowHover : Row);
 
         if (feature.IsButton)
@@ -537,7 +619,7 @@ internal static class MenuWindow
         Painter.Text(new Rect(textX, row.y + 27f, textWidth, 18f), feature.Description, TextDim, SmallFont, Painter.Align.Left);
 
         bool listening = _rebindFeature == feature;
-        DrawChip(ChipRect(row), listening ? "..." : PrettyKey(feature.Hotkey.Value), listening);
+        DrawChip(ChipRect(row), listening ? "..." : PrettyKey(feature.Key), listening);
     }
 
     /// <summary>A palette row: the usual title line (with the chosen colour as its mark), and the grid of swatches under it.</summary>
@@ -561,7 +643,7 @@ internal static class MenuWindow
         Painter.Text(new Rect(textX, row.y + 27f, textWidth, 18f), hover >= 0 ? palette.HintFor(hover) : palette.Description, TextDim, SmallFont, Painter.Align.Left);
 
         bool listening = _rebindFeature == palette;
-        DrawChip(ChipRect(row), listening ? "..." : PrettyKey(palette.Hotkey.Value), listening);
+        DrawChip(ChipRect(row), listening ? "..." : PrettyKey(palette.Key), listening);
 
         for (int i = 0; i < count; i++)
             DrawSwatch(SwatchRect(row, i), palette, i, i == selected, i == hover);
@@ -598,6 +680,32 @@ internal static class MenuWindow
     private static Color Fade(Color c)
     {
         return new Color(c.r * 0.25f + Row.r * 0.75f, c.g * 0.25f + Row.g * 0.75f, c.b * 0.25f + Row.b * 0.75f, 1f);
+    }
+
+    /// <summary>A stepper row: the title and the hint at the left, [-] value [+] at the right. A row that cannot be changed now is dimmed.</summary>
+    private static void DrawStepperRow(Rect row, StepperFeature stepper)
+    {
+        bool active = stepper.IsActive;
+        Painter.Fill(row, Row);
+
+        Painter.Text(new Rect(row.x + 16f, row.y + 5f, row.width - 160f, 22f), stepper.Title, active ? TextBright : TextDim, BodyFont, Painter.Align.Left);
+        Painter.Text(new Rect(row.x + 16f, row.y + 27f, row.width - 160f, 18f), stepper.Description, TextDim, SmallFont, Painter.Align.Left);
+
+        DrawStepButton(MinusRect(row), "-", active);
+        Painter.Text(ValueRect(row), stepper.ValueText, active ? TextBright : TextDim, ChipFont, Painter.Align.Center);
+        DrawStepButton(PlusRect(row), "+", active);
+    }
+
+    private static void DrawStepButton(Rect r, string text, bool active)
+    {
+        if (active)
+        {
+            DrawChip(r, text, false);
+            return;
+        }
+
+        Painter.Fill(r, TrackOff);
+        Painter.Text(r, text, TextDim, ChipFont, Painter.Align.Center);
     }
 
     private static void DrawSizeRow(Rect row)
@@ -664,12 +772,23 @@ internal static class MenuWindow
             text = _status;
             color = Accent;
         }
+        else if (ShowsSteppers())
+        {
+            text = "Click - or + to change a rule (hold to repeat)     Only the host can change rules";
+        }
         else
         {
             text = "Click a row: on / off or run     Right-click a row or click its key: new key";
         }
 
         Painter.Text(new Rect(w.x + 14f, w.y + _height - FooterHeight, WindowWidth - 28f, FooterHeight), text, color, SmallFont, Painter.Align.Left);
+    }
+
+    /// <summary>True when the open tab is made of stepper rows (the footer then explains - and +).</summary>
+    private static bool ShowsSteppers()
+    {
+        var shown = _tabFeatures[_tab];
+        return shown.Length > 0 && shown[0] is StepperFeature;
     }
 
     // ------------------------------------------------------------ rebinding
@@ -790,7 +909,7 @@ internal static class MenuWindow
         var all = FeatureRegistry.All;
         for (int i = 0; i < all.Length; i++)
         {
-            if (all[i] != except && all[i].Hotkey.Value == key)
+            if (all[i] != except && all[i].Key == key)
                 return all[i];
         }
 

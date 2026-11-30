@@ -34,7 +34,7 @@ internal static class Hotkeys
         for (int i = 0; i < features.Length; i++)
         {
             var feature = features[i];
-            var key = feature.Hotkey.Value;
+            var key = feature.Key;
             if (key == KeyCode.None || !Input.GetKeyDown(key))
                 continue;
 

@@ -31,14 +31,24 @@ internal abstract class Feature
     /// </summary>
     public virtual bool IsButton => false;
 
-    /// <summary>The hotkey, stored in the config file. The menu changes it when the player picks a new key.</summary>
+    /// <summary>
+    /// False for a row that has no hotkey at all (a stepper row has only its - and + buttons).
+    /// Such a row has no entry in the Hotkeys section of the config and no key chip in the menu.
+    /// </summary>
+    public virtual bool HasHotkey => true;
+
+    /// <summary>The hotkey, stored in the config file. The menu changes it when the player picks a new key. Null when <see cref="HasHotkey"/> is false.</summary>
     public ConfigEntry<KeyCode> Hotkey { get; private set; }
+
+    /// <summary>The key that is set now, or KeyCode.None when there is none (also for a row without a hotkey).</summary>
+    public KeyCode Key => Hotkey != null ? Hotkey.Value : KeyCode.None;
 
     public bool Enabled { get; private set; }
 
     public void BindConfig(ConfigFile config)
     {
-        Hotkey = config.Bind("Hotkeys", Id, DefaultKey, $"Hotkey for \"{Title}\". Set to None to have no hotkey.");
+        if (HasHotkey)
+            Hotkey = config.Bind("Hotkeys", Id, DefaultKey, $"Hotkey for \"{Title}\". Set to None to have no hotkey.");
 
         // A button has nothing to switch on at the start.
         if (IsButton)
