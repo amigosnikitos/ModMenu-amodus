@@ -19,12 +19,15 @@ Press **Delete** in game to show or hide the menu: a dark, flat window with tabs
 | **Chat** | Chat | Keeps the chat button on screen during the round, not only in meetings | `F2` |
 | **Ghost chat** | Chat | While you are alive, you read what ghosts write and can answer them. The chat button stays on screen too, so this works without **Chat** | `F3` |
 | **Copy lobby code** | Lobby | When you leave a lobby or get thrown out of it (the host left, a kick, a lost connection), the lobby code is copied to the clipboard | on from the start, no key |
+| **Force start** | Lobby | A button for the host: starts the game from the lobby even when there are fewer players than the game wants. The usual countdown runs; press the button again to cancel it | no key |
+| **Kill cooldown**, **Player speed**, **Crewmate vision**, **Impostor vision**, **Discussion time**, **Voting time** | Rules | The host changes the rules of the game with `-` and `+` buttons, also beyond what the game's own settings allow (a kill cooldown of 0, for example). The new rules reach all players at once, also in the middle of a round. For a player who is not the host the rows show the rules of the host and are dimmed | no keys |
 
 Every switch is switched on and off on its own. The menu itself opens and closes with `Delete`.
 
 ### The menu
 
 - **Click a row** to switch the function on or off, or, for a button (marked with an arrow at the left), to run it. The key is shown at the right end of the row.
+- **A rule row** (the Rules tab) has `-` and `+` buttons at its right end: click for one step, hold the button to repeat. It has no key. It works for the host of a game in the classic mode.
 - **A palette** (the Color row) shows its colors under the title line: click a color to choose it. Clicking the title line itself picks the next free color, like the key does.
 - **Changing a key:** click the key in the row (or right-click the row), then press the new key. `Esc` cancels, `Backspace` removes the key.
 - **Settings tab:** the size of the menu (`-` and `+` buttons, 60 % to 200 %) and the key that opens the menu.
@@ -57,7 +60,7 @@ Key names are Unity `KeyCode` names (`F1`, `Alpha5`, `LeftControl`, `None`, ...)
 
 ## Troubleshooting
 
-- Open `BepInEx/LogOutput.log`. The line `Amodus 0.4.0 loaded` means that the plugin has started.
+- Open `BepInEx/LogOutput.log`. The line `Amodus 0.5.0 loaded` means that the plugin has started.
 - No `LogOutput.log` at all: BepInEx is installed in the wrong place (`winhttp.dll` must be next to `Among Us.exe`) or it is the wrong build.
 - The plugin stopped working after a game update: it has to be rebuilt for the new game version (see "Updating for a new game version").
 - Errors from the plugin are written to the same log, each one only once, marked `Amodus`. A line `Patch ... failed` means that one function could not attach itself to the game; the others still work.
@@ -81,6 +84,7 @@ src/Amodus/
   AmodusBehaviour.cs   thin MonoBehaviour: Update / LateUpdate / FixedUpdate / OnGUI
   Hotkeys.cs           hotkey handling
   Clipboard.cs         puts text on the clipboard
+  HostRules.cs         where the game keeps its rules, and how a change is sent to the players
   GameState.cs         small helpers about the game state
   Features/            one class per function (and FeatureRegistry, the list)
   Patches/             Harmony patches
@@ -94,7 +98,7 @@ src/Amodus/
 2. Add it to `FeatureRegistry` (a static field and an entry in `All`).
 3. If the function needs a Harmony patch, put a class with `[HarmonyPatch]` into `src/Amodus/Patches/`. It is applied automatically; if a patch fails, only the functions that need it stop working.
 
-A row with a grid of colors under it (like **Color**) derives from `PaletteFeature` instead: it says how many swatches there are, their colors and names, which one is chosen and what a click does, and the menu draws the grid and reports the clicks.
+A row with a grid of colors under it (like **Color**) derives from `PaletteFeature` instead: it says how many swatches there are, their colors and names, which one is chosen and what a click does, and the menu draws the grid and reports the clicks. A row with a number and `-` / `+` buttons derives from `StepperFeature` (it has no key). A game rule needs no class of its own: add one more `FloatRule` or `IntRule` line (the game's option, the lowest and the highest value, the step) to `FeatureRegistry.All`.
 
 That is all. The row in the menu, the hotkey, the config entries and the rebinding appear automatically.
 
@@ -107,17 +111,19 @@ Set the newest version of the `AmongUs.GameLibs.Steam` package in `src/Amodus/Am
 ### Releasing
 
 1. Change `Version` in `src/Amodus/ModInfo.cs`.
-2. Run `git tag v0.4.0` and `git push origin v0.4.0`.
-3. GitHub Actions builds the plugin and attaches `Amodus-v0.4.0.zip` to a new release.
+2. Run `git tag v0.5.0` and `git push origin v0.5.0`.
+3. GitHub Actions builds the plugin and attaches `Amodus-v0.5.0.zip` to a new release.
 
 ## Notes
 
-- This is an early version (0.4.0).
+- This is an early version (0.5.0).
 - **See ghosts** and **Ghost chat** matter only while you are alive: a dead player sees ghosts and their chat anyway.
 - The game itself hides the messages of ghosts from living players; **Ghost chat** switches that off.
 - Players without the mod may see your chat messages only later, in the lobby or in a meeting.
 - **Customize** uses the laptop from the lobby, so the window is the same one as in the lobby. What the game does with changes made during a round (do the others see them, does the host accept the color) is up to the game; this is not tested in a live game yet.
 - **Color** asks the host for the color (the game's `CmdCheckColor`). In a lobby the host gives you the color (or the next free one); during a round the host may refuse it. The line under the palette title says what happened ("You are Cyan now", "The host did not change it"). This is not tested in a live game yet.
+- **Rules** write the numbers into the options of the game and send them with the game's own "sync options" call, at most four times a second. They work only for the host, and only in the classic mode (not in Hide and Seek). A rule may go beyond the limits of the game's settings screen; how the game and the other players' clients react to that is not tested in a live game yet. The log line `Rules: sent to the players` shows what the game itself reads after each change.
+- **Force start** lowers the number of players that the lobby screen asks for and then starts the game the way the Start button does; each try is written into the log (lines that start with `ForceStart:`). With very few players the game may end right after the start by its usual rules (for example with one impostor and one crewmate). This is not tested in a live game yet.
 - The lobby code is copied once, at the moment you leave. The last code is written under the name of the function in the menu.
 - The safest hotkeys are the F-keys. A letter key could also fire while you type in the chat, because the check for an open chat box is best-effort.
 - The game also reads the mouse, so clicking the menu may make the character walk towards the cursor. Hotkeys avoid that.
