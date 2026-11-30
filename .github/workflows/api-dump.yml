@@ -28,4 +28,4 @@ jobs:
           $d = (Get-ChildItem "$env:USERPROFILE\.nuget\packages\amongus.gamelibs.steam" -Recurse -Filter UnityEngine.IMGUIModule.dll | Select-Object -First 1).DirectoryName
           Write-Host "#### DIR $d"
           dotnet run --no-build --project tools/ApiDump -c Release -- $d `
-            t:NormalGameOptionsV12 t:HideNSeekGameOptionsV12 t:HostInfoPanel t:LobbyBehaviour t:GameSettingMenu
+            t:RoleTypes t:TaskBarMode t:GameOverReason t:RoleTeamTypes t:RoleBehaviour t:LogicGameFlow t:LogicGameFlowNormal t:ClientData n:RoleOptions g:SetRoleRate g:GetNumPerGame g:GetChancePerGame
