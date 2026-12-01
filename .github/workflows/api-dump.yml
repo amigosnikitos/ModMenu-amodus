@@ -28,4 +28,4 @@ jobs:
           $d = (Get-ChildItem "$env:USERPROFILE\.nuget\packages\amongus.gamelibs.steam" -Recurse -Filter UnityEngine.IMGUIModule.dll | Select-Object -First 1).DirectoryName
           Write-Host "#### DIR $d"
           dotnet run --no-build --project tools/ApiDump -c Release -- $d `
-            t:Input
+            t:InnerNetClient t:AmongUsClient t:GameStates
