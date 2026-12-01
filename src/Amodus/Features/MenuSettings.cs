@@ -8,7 +8,7 @@ namespace Amodus.Features;
 /// </summary>
 internal sealed class InterfaceSizeFeature : StepperFeature
 {
-    private const float Step = 0.1f;
+    private const float ScaleStep = 0.1f;
     private const float Min = 0.6f;
     private const float Max = 2f;
 
@@ -24,7 +24,7 @@ internal sealed class InterfaceSizeFeature : StepperFeature
 
     protected override void OnStep(int direction)
     {
-        float value = (float)Math.Round((AmodusPlugin.UiScale.Value + direction * Step) * 10f) / 10f;
+        float value = (float)Math.Round((AmodusPlugin.UiScale.Value + direction * ScaleStep) * 10f) / 10f;
         AmodusPlugin.UiScale.Value = Math.Min(Math.Max(value, Min), Max);
     }
 }
