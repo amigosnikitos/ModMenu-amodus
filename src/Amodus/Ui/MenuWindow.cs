@@ -7,11 +7,13 @@ namespace Amodus.Ui;
 
 /// <summary>
 /// The Amodus window: a dark, flat window with a title bar, tabs on the left and one row per feature on the right.
+/// A tab with more rows than fit is scrolled (mouse wheel, or the bar at the right edge of the window).
 /// It is split in two on purpose: <see cref="Update"/> reads the mouse and the keyboard from Unity's Input
-/// (clicks, dragging, picking a new hotkey), <see cref="Draw"/> only draws, through <see cref="Painter"/>.
+/// (clicks, dragging, scrolling, picking a new hotkey), <see cref="Draw"/> only draws, through <see cref="Painter"/>.
 /// All sizes are in "layout units"; <see cref="Scale"/> turns them into pixels.
+/// The rows of the Players tab (they have buttons and grids of their own) are in MenuWindow.Players.cs.
 /// </summary>
-internal static class MenuWindow
+internal static partial class MenuWindow
 {
     public static bool Visible { get; private set; }
 
@@ -31,7 +33,19 @@ internal static class MenuWindow
     private const float TabGap = 2f;
     private const float ChipWidth = 66f;
     private const float ChipHeight = 24f;
-    private const int MinRows = 5;
+
+    // The rows are shown in an area as high as BodyRows normal rows (less on a small screen, but never less than MinBodyRows);
+    // a tab with more rows than fit is scrolled, one row at a time.
+    private const int BodyRows = 8;
+    private const int MinBodyRows = 4;
+    private const float BodyHeightMax = BodyRows * RowHeight + (BodyRows - 1) * RowGap;
+    private const float BodyHeightMin = MinBodyRows * RowHeight + (MinBodyRows - 1) * RowGap;
+    private const float ScreenMargin = 8f;
+
+    // The scroll bar sits in the free space at the right edge of the window.
+    private const float ScrollbarWidth = 4f;
+    private const float ScrollbarRight = 7f;
+    private const float ScrollbarHitWidth = 10f;
 
     // A palette row (see PaletteFeature) is a normal row with a grid of colour swatches under it.
     private const int SwatchColumns = 6;
@@ -43,14 +57,15 @@ internal static class MenuWindow
     // A stepper row ([-] value [+]): a held button repeats after RepeatDelay, then every RepeatInterval seconds.
     private const float RepeatDelay = 0.45f;
     private const float RepeatInterval = 0.1f;
+    private const float StepButtonWidth = 28f;
+    private const float StepValueWidth = 64f;
 
     private const float TitleFont = 17f;
     private const float BodyFont = 15f;
     private const float SmallFont = 12.5f;
     private const float ChipFont = 13f;
 
-    private const string SettingsTab = "Settings";
-    private const int SettingsRows = 2;         // "Interface size" and "Menu key"
+    private const string DefaultHint = "Click a row: on / off or run     Right-click a row or click its key: new key";
 
     // ---- colours ----
     private static readonly Color Panel = Rgb(0.067f, 0.067f, 0.078f);
@@ -74,8 +89,21 @@ internal static class MenuWindow
     private static bool _built;
     private static string[] _tabs;
     private static Feature[][] _tabFeatures;
+    private static int[] _scroll;               // for each tab: the number of the first row that is shown
+    private static float _bodyHeight = BodyHeightMax;
     private static float _height;
     private static int _tab;
+
+    // The rows of the open tab that are listed now (a row can hide itself, see Feature.IsShown), and which of them are on the screen:
+    // the rows _first up to (not including) _end. Worked out again every frame, see RefreshView.
+    private static readonly List<Feature> _view = new List<Feature>();
+    private static int _first;
+    private static int _end;
+    private static int _maxFirst;               // the highest number the first row can have: from it to the last row everything fits
+    private static bool _overflow;              // true when there are more rows than fit
+    private static bool _dragBar;
+    private static bool _wheelBroken;
+    private static Feature _reveal;            // a row that has to be shown whole (the next time the rows are laid out)
 
     private static bool _placed;
     private static float _x;
@@ -88,13 +116,10 @@ internal static class MenuWindow
 
     private static Feature _rebindFeature;
     private static bool _rebindMenuKey;
-    private static string _status = string.Empty;
-    private static float _statusUntil;
     private static KeyCode[] _bindableKeys;
 
     // The - or + button of a stepper row that is held down.
     private static StepperFeature _holdStepper;
-    private static int _holdIndex;
     private static int _holdDirection;
     private static float _holdNext;
 
@@ -106,6 +131,7 @@ internal static class MenuWindow
         {
             CancelBinding();
             _dragging = false;
+            _dragBar = false;
             _holdStepper = null;
         }
     }
@@ -129,7 +155,7 @@ internal static class MenuWindow
         return s * BaseScale * AmodusPlugin.UiScale.Value;
     }
 
-    /// <summary>Groups the features into tabs and works out the height of the window. Done once.</summary>
+    /// <summary>Groups the features into tabs (in the order in which a tab is met first). Done once.</summary>
     private static void Build()
     {
         if (_built)
@@ -144,13 +170,10 @@ internal static class MenuWindow
                 names.Add(feature.Category);
         }
 
-        if (!names.Contains(SettingsTab))
-            names.Add(SettingsTab);
-
         _tabs = names.ToArray();
         _tabFeatures = new Feature[_tabs.Length][];
+        _scroll = new int[_tabs.Length];
 
-        float tallest = MinRows * RowHeight + (MinRows - 1) * RowGap;
         for (int i = 0; i < _tabs.Length; i++)
         {
             var list = new List<Feature>();
@@ -161,24 +184,23 @@ internal static class MenuWindow
             }
 
             _tabFeatures[i] = list.ToArray();
-
-            // The height of the tab: its rows (a palette row is taller) and the rows of the Settings tab that are built in.
-            int count = list.Count + (_tabs[i] == SettingsTab ? SettingsRows : 0);
-            float height = 0f;
-            for (int k = 0; k < count; k++)
-                height += (k < list.Count ? HeightOf(list[k]) : RowHeight) + (k > 0 ? RowGap : 0f);
-
-            if (height > tallest)
-                tallest = height;
         }
+    }
 
-        // The tab buttons have to fit in the sidebar too.
+    /// <summary>
+    /// Works out the height of the window: the area of the rows is BodyRows rows high, or less when the screen is small
+    /// (the menu can be made bigger in the settings). The tab buttons have to fit in the sidebar too.
+    /// </summary>
+    private static void UpdateSize(float scale)
+    {
+        float chrome = TitleHeight + 1f + 2f * Pad + FooterHeight;
+        float body = Math.Min(BodyHeightMax, Screen.height / scale - chrome - ScreenMargin);
+
         float sidebar = _tabs.Length * (TabHeight + TabGap) - TabGap;
-        if (sidebar > tallest)
-            tallest = sidebar;
+        body = Math.Max(body, Math.Max(BodyHeightMin, sidebar));
 
-        // The window is as high as its fullest tab (but never lower than MinRows rows).
-        _height = TitleHeight + 1f + Pad + tallest + Pad + FooterHeight;
+        _bodyHeight = body;
+        _height = chrome + body;
     }
 
     /// <summary>Puts the window in the middle of the screen the first time, and keeps it on the screen after that.</summary>
@@ -211,9 +233,13 @@ internal static class MenuWindow
         return new Rect(w.x, BodyTop(w) + index * (TabHeight + TabGap), SidebarWidth, TabHeight);
     }
 
-    /// <summary>The height of the row of a feature: a normal row, or a row with a grid of swatches under it.</summary>
+    /// <summary>The height of the row of a feature: a normal row, or a row with a grid under it (swatches, or the grid of a player).</summary>
     private static float HeightOf(Feature feature)
     {
+        var player = feature as PlayerRowFeature;
+        if (player != null)
+            return PlayerRowHeight(player);
+
         var palette = feature as PaletteFeature;
         if (palette == null)
             return RowHeight;
@@ -222,20 +248,14 @@ internal static class MenuWindow
         return rows <= 0 ? RowHeight : RowHeight + rows * SwatchHeight + (rows - 1) * SwatchGap + SwatchBottom;
     }
 
-    /// <summary>
-    /// Row number <paramref name="index"/> of a tab. The rows of the features come first, then the built-in rows of the Settings tab
-    /// (they are as high as a normal row).
-    /// </summary>
-    private static Rect RowRect(Rect w, int tab, int index)
+    /// <summary>The place of the row with this number in the list of the open tab (only rows that are on the screen have one).</summary>
+    private static Rect RowRect(Rect w, int index)
     {
-        var features = _tabFeatures[tab];
-
         float y = 0f;
-        for (int i = 0; i < index; i++)
-            y += (i < features.Length ? HeightOf(features[i]) : RowHeight) + RowGap;
+        for (int i = _first; i < index; i++)
+            y += HeightOf(_view[i]) + RowGap;
 
-        float height = index < features.Length ? HeightOf(features[index]) : RowHeight;
-        return new Rect(w.x + SidebarWidth + Pad, BodyTop(w) + y, WindowWidth - SidebarWidth - 2f * Pad, height);
+        return new Rect(w.x + SidebarWidth + Pad, BodyTop(w) + y, WindowWidth - SidebarWidth - 2f * Pad, HeightOf(_view[index]));
     }
 
     /// <summary>The swatch with this number, inside the palette row <paramref name="row"/> (the grid starts under the title line).</summary>
@@ -275,16 +295,172 @@ internal static class MenuWindow
         return new Rect(row.x + 14f, row.y + (RowHeight - 18f) * 0.5f, 34f, 18f);
     }
 
-    // The three small controls of the "Interface size" row: [-] 100% [+]
-    private static Rect PlusRect(Rect row) => new Rect(row.x + row.width - 12f - 28f, row.y + (RowHeight - ChipHeight) * 0.5f, 28f, ChipHeight);
+    // The three small controls of a stepper row: [-] 100% [+]
+    private static Rect PlusRect(Rect row)
+    {
+        return new Rect(row.x + row.width - 12f - StepButtonWidth, row.y + (RowHeight - ChipHeight) * 0.5f, StepButtonWidth, ChipHeight);
+    }
 
-    private static Rect ValueRect(Rect row) => new Rect(row.x + row.width - 12f - 28f - 4f - 52f, row.y + (RowHeight - ChipHeight) * 0.5f, 52f, ChipHeight);
+    private static Rect ValueRect(Rect row)
+    {
+        return new Rect(row.x + row.width - 12f - StepButtonWidth - 4f - StepValueWidth, row.y + (RowHeight - ChipHeight) * 0.5f, StepValueWidth, ChipHeight);
+    }
 
-    private static Rect MinusRect(Rect row) => new Rect(row.x + row.width - 12f - 28f - 4f - 52f - 4f - 28f, row.y + (RowHeight - ChipHeight) * 0.5f, 28f, ChipHeight);
+    private static Rect MinusRect(Rect row)
+    {
+        return new Rect(row.x + row.width - 12f - StepButtonWidth - 4f - StepValueWidth - 4f - StepButtonWidth, row.y + (RowHeight - ChipHeight) * 0.5f, StepButtonWidth, ChipHeight);
+    }
 
     private static bool Hit(Rect r, float x, float y)
     {
         return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+    }
+
+    // ------------------------------------------------------------------ rows and scrolling
+
+    /// <summary>
+    /// Lists the rows of the open tab that are shown (a row of a player who has left, or of a role the game does not have, is not),
+    /// and works out which of them are on the screen.
+    /// </summary>
+    private static void RefreshView()
+    {
+        _view.Clear();
+
+        var all = _tabFeatures[_tab];
+        for (int i = 0; i < all.Length; i++)
+        {
+            bool shown;
+            try
+            {
+                shown = all[i].IsShown;
+            }
+            catch (Exception e)
+            {
+                ErrorOnce.Log(all[i].Id + ".IsShown", e);
+                shown = false;
+            }
+
+            if (shown)
+                _view.Add(all[i]);
+        }
+
+        Layout();
+    }
+
+    /// <summary>Decides which rows are on the screen: from the row the tab is scrolled to, as many as fit whole.</summary>
+    private static void Layout()
+    {
+        int count = _view.Count;
+
+        float total = 0f;
+        for (int i = 0; i < count; i++)
+            total += HeightOf(_view[i]) + (i > 0 ? RowGap : 0f);
+
+        _overflow = total > _bodyHeight + 0.5f;
+
+        // The last row that can be the first one on the screen: from it to the end everything still fits.
+        int maxFirst = 0;
+        if (_overflow)
+        {
+            float used = 0f;
+            int i = count;
+            while (i > 0)
+            {
+                float h = HeightOf(_view[i - 1]) + (used > 0f ? RowGap : 0f);
+                if (used + h > _bodyHeight + 0.5f)
+                    break;
+
+                used += h;
+                i--;
+            }
+
+            maxFirst = i;
+        }
+
+        _maxFirst = maxFirst;
+
+        int first = Math.Min(Math.Max(_scroll[_tab], 0), maxFirst);
+
+        // A row that was just opened (the grid of a player) has to be seen whole: scroll down until it is.
+        if (_reveal != null)
+        {
+            int target = _view.IndexOf(_reveal);
+            _reveal = null;
+
+            if (target >= 0)
+            {
+                if (target < first)
+                    first = target;
+
+                while (first < target && EndFor(first) <= target)
+                    first++;
+
+                first = Math.Min(first, maxFirst);
+            }
+        }
+
+        _scroll[_tab] = first;
+        _first = first;
+        _end = EndFor(first);
+    }
+
+    /// <summary>The number after the last row that fits whole in the area when the rows start at <paramref name="first"/>.</summary>
+    private static int EndFor(int first)
+    {
+        float used = 0f;
+        int end = first;
+
+        while (end < _view.Count)
+        {
+            float h = HeightOf(_view[end]) + (end > first ? RowGap : 0f);
+            if (used + h > _bodyHeight + 0.5f)
+                break;
+
+            used += h;
+            end++;
+        }
+
+        // A row that is higher than the whole area is shown anyway.
+        if (end == first && first < _view.Count)
+            end = first + 1;
+
+        return end;
+    }
+
+    private static void Scroll(int rows)
+    {
+        _scroll[_tab] = Math.Min(Math.Max(_scroll[_tab] + rows, 0), _maxFirst);
+        Layout();
+    }
+
+    private static Rect ScrollbarHit(Rect w)
+    {
+        return new Rect(w.x + WindowWidth - ScrollbarHitWidth, BodyTop(w), ScrollbarHitWidth, _bodyHeight);
+    }
+
+    private static Rect ScrollThumb(Rect w)
+    {
+        float track = _bodyHeight;
+        float rows = Math.Max(1, _view.Count);
+        float thumb = Math.Min(track, Math.Max(24f, track * (_end - _first) / rows));
+        float t = _maxFirst > 0 ? (float)_first / _maxFirst : 0f;
+
+        return new Rect(w.x + WindowWidth - ScrollbarRight, BodyTop(w) + t * (track - thumb), ScrollbarWidth, thumb);
+    }
+
+    /// <summary>The thumb of the scroll bar follows the mouse (the middle of the thumb is under it).</summary>
+    private static void DragScrollbar(Rect w)
+    {
+        var thumb = ScrollThumb(w);
+        float range = _bodyHeight - thumb.height;
+        if (range <= 0f || _maxFirst <= 0)
+            return;
+
+        float t = (_my - BodyTop(w) - thumb.height * 0.5f) / range;
+        t = Math.Min(Math.Max(t, 0f), 1f);
+
+        _scroll[_tab] = (int)Math.Round(t * _maxFirst);
+        Layout();
     }
 
     // ------------------------------------------------------------------ input
@@ -297,6 +473,7 @@ internal static class MenuWindow
 
         Build();
         float s = Scale();
+        UpdateSize(s);
         KeepOnScreen(s);
 
         // Unity's mouse position starts in the bottom left corner, the menu's in the top left one.
@@ -307,13 +484,17 @@ internal static class MenuWindow
         if (IsRebinding)
             PollKeyForBinding();
 
-        // A palette reads the game (which colour is chosen, which are taken) while its tab is open.
-        var shown = _tabFeatures[_tab];
-        for (int i = 0; i < shown.Length; i++)
+        RefreshView();
+        PreparePlayers();
+
+        // A palette reads the game (which colour is chosen, which are taken) while it is on the screen.
+        for (int i = _first; i < _end; i++)
         {
-            if (shown[i] is PaletteFeature palette)
+            if (_view[i] is PaletteFeature palette)
                 palette.Refresh();
         }
+
+        var window = WindowRect();
 
         if (_dragging)
         {
@@ -322,6 +503,7 @@ internal static class MenuWindow
                 _x = _mx - _dragDx;
                 _y = _my - _dragDy;
                 KeepOnScreen(s);
+                window = WindowRect();
             }
             else
             {
@@ -329,15 +511,32 @@ internal static class MenuWindow
             }
         }
 
+        if (_dragBar)
+        {
+            if (Input.GetMouseButton(0))
+                DragScrollbar(window);
+            else
+                _dragBar = false;
+        }
+
         if (_holdStepper != null)
-            RepeatStepper();
+            RepeatStepper(window);
+
+        // The mouse wheel scrolls the rows while the mouse is over the window.
+        if (_overflow && Hit(window, _mx, _my))
+        {
+            float wheel = WheelDelta();
+            if (wheel > 0.05f)
+                Scroll(-1);
+            else if (wheel < -0.05f)
+                Scroll(1);
+        }
 
         bool left = Input.GetMouseButtonDown(0);
         bool right = Input.GetMouseButtonDown(1);
         if (!left && !right)
             return;
 
-        var window = WindowRect();
         if (!Hit(window, _mx, _my))
             return;
 
@@ -364,26 +563,58 @@ internal static class MenuWindow
                 {
                     _tab = i;
                     _holdStepper = null;
+                    _dragBar = false;
                     CancelBinding();
+                    RefreshView();
                     return;
                 }
+            }
+
+            // The scroll bar: a click on it (or on the track) moves it there, and the mouse can drag it.
+            if (_overflow && Hit(ScrollbarHit(window), _mx, _my))
+            {
+                _dragBar = true;
+                DragScrollbar(window);
+                return;
             }
         }
 
         ClickRows(window, left, right);
+
+        // A click may have changed the height of a row (a grid was opened or closed): the rows on the screen are worked out again now.
+        Layout();
+    }
+
+    /// <summary>
+    /// How far the mouse wheel was turned this frame (up is positive). If this part of Unity is missing in some version of the game,
+    /// the wheel is switched off for good, one line goes to the log, and the scroll bar still works.
+    /// </summary>
+    private static float WheelDelta()
+    {
+        if (_wheelBroken)
+            return 0f;
+
+        try
+        {
+            return Input.mouseScrollDelta.y;
+        }
+        catch (Exception e)
+        {
+            _wheelBroken = true;
+            ErrorOnce.Log("Input.mouseScrollDelta", e);
+            return 0f;
+        }
     }
 
     private static void ClickRows(Rect window, bool left, bool right)
     {
-        var features = _tabFeatures[_tab];
-
-        for (int i = 0; i < features.Length; i++)
+        for (int i = _first; i < _end; i++)
         {
-            var row = RowRect(window, _tab, i);
+            var row = RowRect(window, i);
             if (!Hit(row, _mx, _my))
                 continue;
 
-            var feature = features[i];
+            var feature = _view[i];
 
             // A stepper row has no hotkey and no switch: only its - and + buttons react.
             if (feature is StepperFeature stepper)
@@ -391,74 +622,83 @@ internal static class MenuWindow
                 if (IsRebinding)
                     CancelBinding();
                 else if (left)
-                    ClickStepper(row, i, stepper);
+                    ClickStepper(row, stepper);
 
                 return;
             }
 
-            // A click on a colour of a palette chooses it.
-            var palette = feature as PaletteFeature;
-            if (palette != null && left && !IsRebinding)
+            // A player's row has buttons and a grid of its own (MenuWindow.Players.cs).
+            if (feature is PlayerRowFeature player)
             {
-                int swatch = SwatchAt(row, palette, _mx, _my);
-                if (swatch >= 0)
-                {
-                    palette.Pick(swatch);
-                    return;
-                }
-            }
-
-            bool onKey = Hit(ChipRect(row), _mx, _my);
-            bool inTitleLine = _my < row.y + RowHeight;
-
-            if (right || (left && onKey))
-            {
-                // Right click on the row, or a click on the key: choose a new hotkey.
-                if (_rebindFeature == feature)
+                if (IsRebinding)
                     CancelBinding();
                 else
-                    StartBinding(feature);
+                    ClickPlayerRow(row, player, left);
+
+                // Whatever was opened by the click has to be seen whole.
+                _reveal = player;
+                return;
             }
-            else if (IsRebinding)
+
+            // The row of the menu key: a click waits for a new key.
+            if (feature is MenuKeyFeature)
             {
-                CancelBinding();
+                if (left || right)
+                {
+                    if (_rebindMenuKey)
+                        CancelBinding();
+                    else
+                        StartMenuKeyBinding();
+                }
+
+                return;
             }
-            else if (inTitleLine || palette == null)
-            {
-                feature.Use();
-            }
 
-            // (A click between the swatches of a palette does nothing.)
+            ClickPlainRow(row, feature, left, right);
             return;
-        }
-
-        if (_tabs[_tab] != SettingsTab)
-            return;
-
-        // The built-in rows of the Settings tab come after the features of that tab.
-        var sizeRow = RowRect(window, _tab, features.Length);
-        if (left && Hit(sizeRow, _mx, _my))
-        {
-            if (Hit(MinusRect(sizeRow), _mx, _my))
-                ChangeScale(-0.1f);
-            else if (Hit(PlusRect(sizeRow), _mx, _my))
-                ChangeScale(0.1f);
-
-            return;
-        }
-
-        var keyRow = RowRect(window, _tab, features.Length + 1);
-        if ((left || right) && Hit(keyRow, _mx, _my))
-        {
-            if (_rebindMenuKey)
-                CancelBinding();
-            else
-                StartMenuKeyBinding();
         }
     }
 
+    /// <summary>A row with a switch or a button, and perhaps a hotkey (or a palette, which also has a hotkey).</summary>
+    private static void ClickPlainRow(Rect row, Feature feature, bool left, bool right)
+    {
+        // A click on a colour of a palette chooses it.
+        var palette = feature as PaletteFeature;
+        if (palette != null && left && !IsRebinding)
+        {
+            int swatch = SwatchAt(row, palette, _mx, _my);
+            if (swatch >= 0)
+            {
+                palette.Pick(swatch);
+                return;
+            }
+        }
+
+        bool onKey = feature.HasHotkey && Hit(ChipRect(row), _mx, _my);
+        bool inTitleLine = _my < row.y + RowHeight;
+
+        if (feature.HasHotkey && (right || (left && onKey)))
+        {
+            // Right click on the row, or a click on the key: choose a new hotkey.
+            if (_rebindFeature == feature)
+                CancelBinding();
+            else
+                StartBinding(feature);
+        }
+        else if (IsRebinding)
+        {
+            CancelBinding();
+        }
+        else if (left && (inTitleLine || palette == null))
+        {
+            feature.Use();
+        }
+
+        // (A click between the swatches of a palette does nothing.)
+    }
+
     /// <summary>A click on - or + of a stepper row: one step now, and more while the button stays down.</summary>
-    private static void ClickStepper(Rect row, int index, StepperFeature stepper)
+    private static void ClickStepper(Rect row, StepperFeature stepper)
     {
         int direction = 0;
         if (Hit(MinusRect(row), _mx, _my))
@@ -472,13 +712,12 @@ internal static class MenuWindow
         stepper.Step(direction);
 
         _holdStepper = stepper;
-        _holdIndex = index;
         _holdDirection = direction;
         _holdNext = Time.unscaledTime + RepeatDelay;
     }
 
     /// <summary>While the mouse button is held on - or +, the step repeats. Letting go or moving off the button stops it.</summary>
-    private static void RepeatStepper()
+    private static void RepeatStepper(Rect window)
     {
         if (!Input.GetMouseButton(0))
         {
@@ -486,7 +725,15 @@ internal static class MenuWindow
             return;
         }
 
-        var row = RowRect(WindowRect(), _tab, _holdIndex);
+        // The row may have been scrolled out of the screen.
+        int index = _view.IndexOf(_holdStepper);
+        if (index < _first || index >= _end)
+        {
+            _holdStepper = null;
+            return;
+        }
+
+        var row = RowRect(window, index);
         var button = _holdDirection < 0 ? MinusRect(row) : PlusRect(row);
         if (!Hit(button, _mx, _my))
         {
@@ -502,22 +749,14 @@ internal static class MenuWindow
         _holdNext = now + RepeatInterval;
     }
 
-    private static void ChangeScale(float delta)
-    {
-        float value = (float)Math.Round((AmodusPlugin.UiScale.Value + delta) * 10f) / 10f;
-        value = Math.Min(Math.Max(value, 0.6f), 2f);
-        AmodusPlugin.UiScale.Value = value;
-    }
-
     // ------------------------------------------------------------------ drawing
 
     /// <summary>Called from OnGUI. Draws the window; does nothing while the menu is hidden.</summary>
     public static void Draw()
     {
-        if (!Visible)
+        if (!Visible || !_built || _height <= 0f)
             return;
 
-        Build();
         Painter.Begin(Scale());
 
         try
@@ -579,16 +818,24 @@ internal static class MenuWindow
 
     private static void DrawRows(Rect w)
     {
-        var features = _tabFeatures[_tab];
+        int end = Math.Min(_end, _view.Count);
+        for (int i = _first; i < end; i++)
+            DrawFeatureRow(RowRect(w, i), _view[i]);
 
-        for (int i = 0; i < features.Length; i++)
-            DrawFeatureRow(RowRect(w, _tab, i), features[i]);
+        DrawScrollbar(w);
+    }
 
-        if (_tabs[_tab] == SettingsTab)
-        {
-            DrawSizeRow(RowRect(w, _tab, features.Length));
-            DrawMenuKeyRow(RowRect(w, _tab, features.Length + 1));
-        }
+    /// <summary>A thin bar at the right edge, only when there are more rows than fit: the track, and the thumb that shows where the rows are.</summary>
+    private static void DrawScrollbar(Rect w)
+    {
+        if (!_overflow)
+            return;
+
+        Painter.Fill(new Rect(w.x + WindowWidth - ScrollbarRight, BodyTop(w), ScrollbarWidth, _bodyHeight), TrackOff);
+
+        var thumb = ScrollThumb(w);
+        bool lit = _dragBar || Hit(ScrollbarHit(w), _mx, _my);
+        Painter.Fill(thumb, lit ? Accent : KnobOff);
     }
 
     private static void DrawFeatureRow(Rect row, Feature feature)
@@ -605,21 +852,38 @@ internal static class MenuWindow
             return;
         }
 
-        Painter.Fill(row, Hit(row, _mx, _my) ? RowHover : Row);
+        if (feature is PlayerRowFeature player)
+        {
+            DrawPlayerRow(row, player);
+            return;
+        }
 
-        if (feature.IsButton)
-            DrawPlay(SwitchRect(row));
+        if (feature is MenuKeyFeature)
+        {
+            DrawMenuKeyRow(row);
+            return;
+        }
+
+        bool active = feature.IsActive;
+        Painter.Fill(row, active && Hit(row, _mx, _my) ? RowHover : Row);
+
+        // A switch row (or a game rule that is on or off) has a switch; a button has a small arrow.
+        if (feature.ShowsSwitch)
+            DrawSwitch(SwitchRect(row), active && feature.IsOn);
         else
-            DrawSwitch(SwitchRect(row), feature.Enabled);
+            DrawPlay(SwitchRect(row));
 
         float textX = row.x + 62f;
-        float textWidth = row.width - 62f - ChipWidth - 24f;
-        bool bright = feature.IsButton || feature.Enabled;
+        float textWidth = row.width - 62f - (feature.HasHotkey ? ChipWidth + 24f : 12f);
+        bool bright = active && (!feature.ShowsSwitch || feature.IsOn);
         Painter.Text(new Rect(textX, row.y + 5f, textWidth, 22f), feature.Title, bright ? TextBright : TextMid, BodyFont, Painter.Align.Left);
         Painter.Text(new Rect(textX, row.y + 27f, textWidth, 18f), feature.Description, TextDim, SmallFont, Painter.Align.Left);
 
-        bool listening = _rebindFeature == feature;
-        DrawChip(ChipRect(row), listening ? "..." : PrettyKey(feature.Key), listening);
+        if (feature.HasHotkey)
+        {
+            bool listening = _rebindFeature == feature;
+            DrawChip(ChipRect(row), listening ? "..." : PrettyKey(feature.Key), listening);
+        }
     }
 
     /// <summary>A palette row: the usual title line (with the chosen colour as its mark), and the grid of swatches under it.</summary>
@@ -688,8 +952,9 @@ internal static class MenuWindow
         bool active = stepper.IsActive;
         Painter.Fill(row, Row);
 
-        Painter.Text(new Rect(row.x + 16f, row.y + 5f, row.width - 160f, 22f), stepper.Title, active ? TextBright : TextDim, BodyFont, Painter.Align.Left);
-        Painter.Text(new Rect(row.x + 16f, row.y + 27f, row.width - 160f, 18f), stepper.Description, TextDim, SmallFont, Painter.Align.Left);
+        float textWidth = row.width - 164f;
+        Painter.Text(new Rect(row.x + 16f, row.y + 5f, textWidth, 22f), stepper.Title, active ? TextBright : TextDim, BodyFont, Painter.Align.Left);
+        Painter.Text(new Rect(row.x + 16f, row.y + 27f, textWidth, 18f), stepper.Description, TextDim, SmallFont, Painter.Align.Left);
 
         DrawStepButton(MinusRect(row), "-", active);
         Painter.Text(ValueRect(row), stepper.ValueText, active ? TextBright : TextDim, ChipFont, Painter.Align.Center);
@@ -706,18 +971,6 @@ internal static class MenuWindow
 
         Painter.Fill(r, TrackOff);
         Painter.Text(r, text, TextDim, ChipFont, Painter.Align.Center);
-    }
-
-    private static void DrawSizeRow(Rect row)
-    {
-        Painter.Fill(row, Hit(row, _mx, _my) ? RowHover : Row);
-
-        Painter.Text(new Rect(row.x + 16f, row.y + 5f, row.width - 160f, 22f), "Interface size", TextBright, BodyFont, Painter.Align.Left);
-        Painter.Text(new Rect(row.x + 16f, row.y + 27f, row.width - 160f, 18f), "Size of this menu", TextDim, SmallFont, Painter.Align.Left);
-
-        DrawChip(MinusRect(row), "-", false);
-        Painter.Text(ValueRect(row), Math.Round(AmodusPlugin.UiScale.Value * 100f) + "%", TextBright, ChipFont, Painter.Align.Center);
-        DrawChip(PlusRect(row), "+", false);
     }
 
     private static void DrawMenuKeyRow(Rect row)
@@ -756,6 +1009,7 @@ internal static class MenuWindow
     {
         string text;
         var color = TextDim;
+        string notice = Notice.Current;
 
         if (_rebindFeature != null)
         {
@@ -767,28 +1021,31 @@ internal static class MenuWindow
             text = "Press the new key for the menu     Esc: cancel";
             color = Accent;
         }
-        else if (Time.unscaledTime < _statusUntil)
+        else if (notice != null)
         {
-            text = _status;
+            text = notice;
             color = Accent;
-        }
-        else if (ShowsSteppers())
-        {
-            text = "Click - or + to change a rule (hold to repeat)     Only the host can change rules";
         }
         else
         {
-            text = "Click a row: on / off or run     Right-click a row or click its key: new key";
+            text = TabHint();
         }
 
         Painter.Text(new Rect(w.x + 14f, w.y + _height - FooterHeight, WindowWidth - 28f, FooterHeight), text, color, SmallFont, Painter.Align.Left);
     }
 
-    /// <summary>True when the open tab is made of stepper rows (the footer then explains - and +).</summary>
-    private static bool ShowsSteppers()
+    /// <summary>The footer line of the open tab: the first row that has a hint of its own decides, otherwise the usual one.</summary>
+    private static string TabHint()
     {
         var shown = _tabFeatures[_tab];
-        return shown.Length > 0 && shown[0] is StepperFeature;
+        for (int i = 0; i < shown.Length; i++)
+        {
+            string hint = shown[i].TabHint;
+            if (hint != null)
+                return hint;
+        }
+
+        return DefaultHint;
     }
 
     // ------------------------------------------------------------ rebinding
@@ -797,14 +1054,14 @@ internal static class MenuWindow
     {
         _rebindFeature = feature;
         _rebindMenuKey = false;
-        _statusUntil = 0f;
+        Notice.Clear();
     }
 
     private static void StartMenuKeyBinding()
     {
         _rebindFeature = null;
         _rebindMenuKey = true;
-        _statusUntil = 0f;
+        Notice.Clear();
     }
 
     private static void CancelBinding()
@@ -860,14 +1117,14 @@ internal static class MenuWindow
         {
             if (key == KeyCode.Backspace)
             {
-                SetStatus("The menu needs a key");
+                Notice.Say("The menu needs a key");
                 return;
             }
 
             var owner = FeatureWithHotkey(key, null);
             if (owner != null)
             {
-                SetStatus(PrettyKey(key) + " is used by " + owner.Title);
+                Notice.Say(PrettyKey(key) + " is used by " + owner.Title);
                 return;
             }
 
@@ -889,14 +1146,14 @@ internal static class MenuWindow
         // The menu key and the hotkeys of other features are taken; keep waiting for another key.
         if (key == AmodusPlugin.MenuKey.Value)
         {
-            SetStatus(PrettyKey(key) + " opens the menu - pick another key");
+            Notice.Say(PrettyKey(key) + " opens the menu - pick another key");
             return;
         }
 
         var other = FeatureWithHotkey(key, feature);
         if (other != null)
         {
-            SetStatus(PrettyKey(key) + " is used by " + other.Title);
+            Notice.Say(PrettyKey(key) + " is used by " + other.Title);
             return;
         }
 
@@ -919,16 +1176,10 @@ internal static class MenuWindow
     private static void FinishBinding(string message)
     {
         CancelBinding();
-        SetStatus(message);
+        Notice.Say(message);
 
         // The key that was just pressed must not also switch a feature.
         Hotkeys.SuppressFor(2);
-    }
-
-    private static void SetStatus(string text)
-    {
-        _status = text;
-        _statusUntil = Time.unscaledTime + 3f;
     }
 
     /// <summary>A short, readable name for a key: "F1", "LShift", "5", "Num1"...</summary>

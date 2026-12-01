@@ -13,24 +13,9 @@ namespace Amodus.Features;
 /// </summary>
 internal sealed class ColorFeature : PaletteFeature
 {
-    // The standard colours of Among Us, in the order of the game (the position is the colour id). The names are always taken
-    // from here; the colours only if the game's own list of colours cannot be read.
-    private static readonly string[] Names =
-    {
-        "Red", "Blue", "Green", "Pink", "Orange", "Yellow", "Black", "White", "Purple",
-        "Brown", "Cyan", "Lime", "Maroon", "Rose", "Banana", "Gray", "Tan", "Coral",
-    };
-
-    private static readonly int[] Standard =
-    {
-        0xC51111, 0x132ED1, 0x117F2D, 0xED54BA, 0xEF7D0D, 0xF5F557, 0x3F474E, 0xD6E0F0, 0x6B2FBB,
-        0x71491E, 0x38FEDC, 0x50EF39, 0x5F1D2E, 0xECC0D3, 0xFFFEBE, 0x708191, 0x92877D, 0xEC7578,
-    };
-
     private const float ReadEvery = 0.2f;   // seconds between two looks at the game
     private const float CheckAfter = 2f;    // seconds to wait for the host before looking at what it did
 
-    private Color[] _colors;
     private string[] _takenBy;               // for every colour: the name of the player who wears it, or null
     private int _selected = -1;
     private float _nextRead;
@@ -64,13 +49,13 @@ internal sealed class ColorFeature : PaletteFeature
         }
     }
 
-    public override int Count => Colors.Length;
+    public override int Count => ColorPalette.Count;
 
     public override int Selected => _selected;
 
-    public override Color ColorOf(int index) => Colors[index];
+    public override Color ColorOf(int index) => ColorPalette.ColorOf(index);
 
-    public override string NameOf(int index) => index >= 0 && index < Names.Length ? Names[index] : "Color " + (index + 1);
+    public override string NameOf(int index) => ColorPalette.NameOf(index);
 
     public override bool IsAvailable(int index)
     {
@@ -80,17 +65,6 @@ internal sealed class ColorFeature : PaletteFeature
     public override string HintFor(int index)
     {
         return IsAvailable(index) ? NameOf(index) : NameOf(index) + " - taken by " + _takenBy[index];
-    }
-
-    private Color[] Colors
-    {
-        get
-        {
-            if (_colors == null)
-                _colors = LoadColors();
-
-            return _colors;
-        }
     }
 
     protected override void OnRefresh()
@@ -286,41 +260,6 @@ internal sealed class ColorFeature : PaletteFeature
             _savedBroken = true;
             ErrorOnce.Log("Color.save", e);
         }
-    }
-
-    // ------------------------------------------------------------------ colours
-
-    /// <summary>The colours of the game, from its own list. If that cannot be read, the standard colours (same order, same values).</summary>
-    private static Color[] LoadColors()
-    {
-        try
-        {
-            var palette = Palette.PlayerColors;
-            if (palette != null && palette.Length > 0)
-            {
-                var result = new Color[palette.Length];
-                for (int i = 0; i < result.Length; i++)
-                {
-                    var c = palette[i];
-                    result[i] = new Color(c.r / 255f, c.g / 255f, c.b / 255f, 1f);
-                }
-
-                return result;
-            }
-        }
-        catch (Exception e)
-        {
-            AmodusPlugin.LogSource.LogInfo("Color: the game's list of colors could not be read (" + e.GetType().Name + "), the standard colors are used.");
-        }
-
-        var standard = new Color[Standard.Length];
-        for (int i = 0; i < standard.Length; i++)
-        {
-            int v = Standard[i];
-            standard[i] = new Color(((v >> 16) & 255) / 255f, ((v >> 8) & 255) / 255f, (v & 255) / 255f, 1f);
-        }
-
-        return standard;
     }
 
     private void Say(string text)

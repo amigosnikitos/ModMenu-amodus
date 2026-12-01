@@ -36,7 +36,7 @@ internal sealed class ForceStartFeature : Feature
 
     public override string Title => "Force start";
 
-    public override string Category => "Lobby";
+    public override string Category => "Host";
 
     public override string Description => _description;
 

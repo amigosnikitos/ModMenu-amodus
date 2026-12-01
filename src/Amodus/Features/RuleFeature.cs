@@ -7,32 +7,41 @@ namespace Amodus.Features;
 /// <summary>
 /// A rule of the game that the host can change: a stepper row (see <see cref="StepperFeature"/>) whose number is kept in the
 /// options of the game. The change is sent to all players by <see cref="HostRules"/>. A rule may go beyond what the game's own
-/// settings screen allows, so the limits are chosen here, one per row.
-/// To add a rule, add a <see cref="FloatRule"/> or an <see cref="IntRule"/> to <see cref="FeatureRegistry.All"/>.
+/// settings screen allows, so the limits are chosen here, one per row. After each change the game is asked whether it still accepts
+/// the options (<see cref="HostRules.IsInvalid"/>); if it does not, the change is taken back.
+/// To add a rule, add a <see cref="FloatRule"/>, an <see cref="IntRule"/> or a <see cref="BoolRule"/> to <see cref="FeatureRegistry.All"/>
+/// (the roles of the Roles tab are <see cref="RoleRule"/> rows).
 /// </summary>
 internal abstract class RuleFeature : StepperFeature
 {
+    /// <summary>The footer line of the tabs that are made of rules.</summary>
+    public const string RulesHint = "Click - or + to change a rule (hold to repeat)     Only the host can change rules";
+
     private readonly string _id;
     private readonly string _title;
     private readonly string _hint;
+    private readonly string _category;
 
-    protected RuleFeature(string id, string title, string hint)
+    protected RuleFeature(string id, string title, string hint, string category)
     {
         _id = id;
         _title = title;
         _hint = hint;
+        _category = category;
     }
 
     public override string Id => _id;
 
     public override string Title => _title;
 
-    public override string Category => "Rules";
+    public override string Category => _category;
 
     /// <summary>The hint under the title; while the rule cannot be changed, it says why.</summary>
     public override string Description => IsActive ? _hint : HostRules.Reason;
 
     public override bool IsActive => HostRules.Available;
+
+    public override string TabHint => RulesHint;
 
     public override string ValueText
     {
@@ -74,7 +83,7 @@ internal sealed class FloatRule : RuleFeature
     private readonly string _unit;
 
     public FloatRule(string id, string title, string hint, FloatOptionNames option, float min, float max, float step, string unit)
-        : base(id, title, hint)
+        : base(id, title, hint, "Host")
     {
         _option = option;
         _min = min;
@@ -100,13 +109,24 @@ internal sealed class FloatRule : RuleFeature
             return;
 
         options.SetFloat(_option, next);
+
+        if (HostRules.IsInvalid(options))
+        {
+            options.SetFloat(_option, current);
+            HostRules.Warn(Title, Format(next));
+            return;
+        }
+
         HostRules.MarkChanged();
     }
 
     private string Format(float value) => value.ToString("0.##", CultureInfo.InvariantCulture) + _unit;
 }
 
-/// <summary>A rule that is a whole number: seconds of a meeting, a count.</summary>
+/// <summary>
+/// A rule that is a whole number: seconds of a meeting, a count. With <c>names</c> it is a choice instead: the number is the
+/// position in the list (0 = the first name), and the row shows the name.
+/// </summary>
 internal sealed class IntRule : RuleFeature
 {
     private readonly Int32OptionNames _option;
@@ -114,18 +134,20 @@ internal sealed class IntRule : RuleFeature
     private readonly int _max;
     private readonly int _step;
     private readonly string _unit;
+    private readonly string[] _names;
 
-    public IntRule(string id, string title, string hint, Int32OptionNames option, int min, int max, int step, string unit)
-        : base(id, title, hint)
+    public IntRule(string id, string title, string hint, Int32OptionNames option, int min, int max, int step, string unit, string[] names = null)
+        : base(id, title, hint, "Host")
     {
         _option = option;
         _min = min;
         _max = max;
         _step = step;
         _unit = unit;
+        _names = names;
     }
 
-    protected override string Read(IGameOptions options) => options.GetInt(_option).ToString(CultureInfo.InvariantCulture) + _unit;
+    protected override string Read(IGameOptions options) => Format(options.GetInt(_option));
 
     protected override void OnStep(int direction)
     {
@@ -141,6 +163,22 @@ internal sealed class IntRule : RuleFeature
             return;
 
         options.SetInt(_option, next);
+
+        if (HostRules.IsInvalid(options))
+        {
+            options.SetInt(_option, current);
+            HostRules.Warn(Title, Format(next));
+            return;
+        }
+
         HostRules.MarkChanged();
+    }
+
+    private string Format(int value)
+    {
+        if (_names != null && value >= 0 && value < _names.Length)
+            return _names[value];
+
+        return value.ToString(CultureInfo.InvariantCulture) + _unit;
     }
 }

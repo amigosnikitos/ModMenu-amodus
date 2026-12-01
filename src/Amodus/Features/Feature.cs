@@ -37,6 +37,27 @@ internal abstract class Feature
     /// </summary>
     public virtual bool HasHotkey => true;
 
+    /// <summary>
+    /// False while the row is not listed at all (the row of a player who has left, a role the game does not have).
+    /// The menu asks every frame, so the answer may change while the menu is open.
+    /// </summary>
+    public virtual bool IsShown => true;
+
+    /// <summary>False while the row cannot be used (the player is not the host, say): the menu draws it dimmed.</summary>
+    public virtual bool IsActive => true;
+
+    /// <summary>
+    /// True when the row has a switch at its left end. That is the normal case for a row that is not a button; a button that stands
+    /// for an on / off game rule has a switch too (see <see cref="IsOn"/>).
+    /// </summary>
+    public virtual bool ShowsSwitch => !IsButton;
+
+    /// <summary>The state the switch shows. A normal feature shows its own state; a game rule reads it from the game.</summary>
+    public virtual bool IsOn => Enabled;
+
+    /// <summary>A line for the footer of the menu while the tab of this row is open. The first row of a tab that has one decides.</summary>
+    public virtual string TabHint => null;
+
     /// <summary>The hotkey, stored in the config file. The menu changes it when the player picks a new key. Null when <see cref="HasHotkey"/> is false.</summary>
     public ConfigEntry<KeyCode> Hotkey { get; private set; }
 
@@ -50,6 +71,8 @@ internal abstract class Feature
         if (HasHotkey)
             Hotkey = config.Bind("Hotkeys", Id, DefaultKey, $"Hotkey for \"{Title}\". Set to None to have no hotkey.");
 
+        OnBindConfig(config);
+
         // A button has nothing to switch on at the start.
         if (IsButton)
             return;
@@ -57,6 +80,11 @@ internal abstract class Feature
         // The game is not running yet at this point, so the starting state is set directly (OnEnabled is not called).
         var startEnabled = config.Bind("Startup", Id, EnabledByDefault, $"Switch \"{Title}\" on when the game starts.");
         Enabled = startEnabled.Value;
+    }
+
+    /// <summary>Called once at the start, after the hotkey is bound: a feature with settings of its own binds them here.</summary>
+    protected virtual void OnBindConfig(ConfigFile config)
+    {
     }
 
     /// <summary>

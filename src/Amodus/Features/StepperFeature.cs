@@ -16,17 +16,18 @@ internal abstract class StepperFeature : Feature
     /// <summary>The number as it is shown between the buttons (about 6 characters fit): "2.5s", "1.5x".</summary>
     public abstract string ValueText { get; }
 
-    /// <summary>False while the number cannot be changed (for example the player is not the host): the row is dimmed and the buttons do nothing.</summary>
-    public virtual bool IsActive => true;
-
     /// <summary>The player pressed - (direction -1) or + (direction +1).</summary>
     protected abstract void OnStep(int direction);
 
     /// <summary>Called by the menu: one click on - or +, or one repeat while the button is held.</summary>
     public void Step(int direction)
     {
+        // A row that cannot be changed now (see Feature.IsActive) says why in its hint line; the footer says it too.
         if (!IsActive)
+        {
+            Notice.Say(Description);
             return;
+        }
 
         try
         {

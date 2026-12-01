@@ -81,6 +81,34 @@ internal static class HostRules
         }
     }
 
+    /// <summary>
+    /// True when the game itself would call the options invalid (a speed above 3, no impostor, more impostors than the lobby can
+    /// have...). A game that is given such options disconnects the host, and the options stay in its memory, so no new lobby can be
+    /// made until the game is restarted. A rule row asks this after every change and takes the change back when the answer is yes.
+    /// </summary>
+    public static bool IsInvalid(IGameOptions options)
+    {
+        try
+        {
+            int players = options.MaxPlayers;
+            if (players <= 0)
+                players = 15;
+
+            return options.AreInvalid(players);
+        }
+        catch (Exception e)
+        {
+            ErrorOnce.Log("HostRules.IsInvalid", e);
+            return false;
+        }
+    }
+
+    /// <summary>A change was taken back because the game would not accept it: the player is told.</summary>
+    public static void Warn(string rule, string value)
+    {
+        Notice.Say(rule + ": the game does not accept " + value);
+    }
+
     /// <summary>A rule was changed: it is sent to the other players a moment later.</summary>
     public static void MarkChanged()
     {

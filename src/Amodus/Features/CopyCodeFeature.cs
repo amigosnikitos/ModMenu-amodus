@@ -29,7 +29,7 @@ internal sealed class CopyCodeFeature : Feature
 
     public override string Title => "Copy lobby code";
 
-    public override string Category => "Lobby";
+    public override string Category => "Game";
 
     public override string Description => _description;
 
