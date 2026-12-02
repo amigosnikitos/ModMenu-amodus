@@ -61,7 +61,7 @@ internal static class FeatureRegistry
             ForceStart,
             NoGameEnd,
             new IntRule("RuleImpostors", "Impostors", "How many impostors", Int32OptionNames.NumImpostors, 1, 6, 1, string.Empty),
-            new FloatRule("RuleKillCooldown", "Kill cooldown", "Seconds between kills", FloatOptionNames.KillCooldown, 0f, 120f, 2.5f, "s"),
+            new FloatRule("RuleKillCooldown", "Kill cooldown", "Seconds between kills, 0 = no wait", FloatOptionNames.KillCooldown, 0f, 120f, 2.5f, "s", 0.01f),
             new IntRule("RuleKillDistance", "Kill distance", "How close an impostor must be", Int32OptionNames.KillDistance, 0, 2, 1, string.Empty, new[] { "Short", "Medium", "Long" }),
             new FloatRule("RulePlayerSpeed", "Player speed", "How fast everyone walks (the game allows up to 3)", FloatOptionNames.PlayerSpeedMod, 0.25f, 3f, 0.25f, "x"),
             new FloatRule("RuleCrewVision", "Crewmate vision", "How far crewmates see", FloatOptionNames.CrewLightMod, 0.25f, 5f, 0.25f, "x"),

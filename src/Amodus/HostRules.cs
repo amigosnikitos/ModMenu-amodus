@@ -8,7 +8,7 @@ namespace Amodus;
 /// The rules of the game (kill cooldown, speed...) that the host can change from the menu.
 /// This class only knows where the game keeps them and how to tell the other players about a change;
 /// the rows of the Rules tab (see <see cref="Features.RuleFeature"/>) say which rule they change and how far it may go.
-/// The menu may set values that the game's own settings screen does not allow (a kill cooldown of 0, for example).
+/// The menu may set values that the game's own settings screen does not allow (a kill cooldown of 0.01 s, for example).
 /// </summary>
 internal static class HostRules
 {

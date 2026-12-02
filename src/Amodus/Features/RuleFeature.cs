@@ -73,7 +73,11 @@ internal abstract class RuleFeature : StepperFeature
     protected abstract string Read(IGameOptions options);
 }
 
-/// <summary>A rule that is a number with a fraction: seconds of a cooldown, a speed, how far one sees.</summary>
+/// <summary>
+/// A rule that is a number with a fraction: seconds of a cooldown, a speed, how far one sees.
+/// With a <c>floor</c> the row can show 0 while the game gets a very small number instead (the game's kill button does not work
+/// when the kill cooldown is exactly 0, and 0.01 s is as good as no cooldown).
+/// </summary>
 internal sealed class FloatRule : RuleFeature
 {
     private readonly FloatOptionNames _option;
@@ -81,8 +85,9 @@ internal sealed class FloatRule : RuleFeature
     private readonly float _max;
     private readonly float _step;
     private readonly string _unit;
+    private readonly float _floor;
 
-    public FloatRule(string id, string title, string hint, FloatOptionNames option, float min, float max, float step, string unit)
+    public FloatRule(string id, string title, string hint, FloatOptionNames option, float min, float max, float step, string unit, float floor = 0f)
         : base(id, title, hint, "Host")
     {
         _option = option;
@@ -90,9 +95,16 @@ internal sealed class FloatRule : RuleFeature
         _max = max;
         _step = step;
         _unit = unit;
+        _floor = floor;
     }
 
-    protected override string Read(IGameOptions options) => Format(options.GetFloat(_option));
+    protected override string Read(IGameOptions options) => Format(Shown(options.GetFloat(_option)));
+
+    // The value as the row shows it: the floor counts as 0.
+    private float Shown(float raw) => _floor > 0f && raw <= _floor + 0.0001f ? 0f : raw;
+
+    // The value that goes to the game: a 0 is replaced by the floor.
+    private float Written(float shown) => _floor > 0f && shown <= 0f ? _floor : shown;
 
     protected override void OnStep(int direction)
     {
@@ -100,23 +112,55 @@ internal sealed class FloatRule : RuleFeature
         if (options == null)
             return;
 
-        float current = options.GetFloat(_option);
+        float raw = options.GetFloat(_option);
+        float current = Shown(raw);
 
         // The new value is a multiple of the step, so a value like 22.4 goes to 20 or 25 and not to 19.9 or 24.9.
         float next = (float)(Math.Round((current + direction * _step) / _step) * _step);
         next = Math.Min(Math.Max(next, _min), _max);
-        if (Math.Abs(next - current) < 0.0001f)
+
+        // (Compared with what the options hold, so a 0 that is really there gets put right too.)
+        float written = Written(next);
+        if (Math.Abs(written - raw) < 0.0001f)
             return;
 
-        options.SetFloat(_option, next);
+        options.SetFloat(_option, written);
 
         if (HostRules.IsInvalid(options))
         {
-            options.SetFloat(_option, current);
+            options.SetFloat(_option, raw);
             HostRules.Warn(Title, Format(next));
             return;
         }
 
+        HostRules.MarkChanged();
+    }
+
+    public override void OnUpdate()
+    {
+        base.OnUpdate();
+
+        if (_floor > 0f)
+            KeepAboveZero();
+    }
+
+    /// <summary>
+    /// With a floor, a value of exactly 0 in the options is put right. It can be there from version 0.6.0 of Amodus, and the game keeps
+    /// the host's options for the next lobby.
+    /// </summary>
+    private void KeepAboveZero()
+    {
+        if (!HostRules.Available)
+            return;
+
+        var options = HostRules.Options;
+        if (options == null)
+            return;
+
+        if (options.GetFloat(_option) > 0f)
+            return;
+
+        options.SetFloat(_option, _floor);
         HostRules.MarkChanged();
     }
 
